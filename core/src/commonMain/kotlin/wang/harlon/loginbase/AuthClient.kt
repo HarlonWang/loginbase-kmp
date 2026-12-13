@@ -150,11 +150,57 @@ class AuthClient(
     private fun resolveLocale(): String? =
         localeProvider().usableTag() ?: platformLanguageTag()
 
-    /** `POST /code/verify`，成功即建立会话并落盘。 */
-    suspend fun verifyCode(email: String, code: String): AuthSession =
-        request("$base/code/verify", mapOf("email" to email, "code" to code))
+    /**
+     * `POST /code/verify`，成功即建立会话并落盘。
+     *
+     * **本地已有会话时自动带上 Bearer**（服务端 3.2.0 起）：服务端把当前会话的用户交给 App 裁决——
+     * 游客账号绑上这个邮箱（用户不变），或切到该邮箱已有的账号。两种结果响应同构，都是落盘一对新令牌。
+     * 自动带而不是让调用方选：忘了带的后果是另建一个新号、游客账号上的权益成孤儿，而且看不出来。
+     *
+     * 带的 access token 过期时服务端回 401（验证码不焚），这里刷新后用同一个码重试一次；
+     * 会话已终结就不带 Bearer 重试，退化为普通登录。
+     */
+    suspend fun verifyCode(email: String, code: String): AuthSession {
+        val url = "$base/code/verify"
+        val payload = mapOf("email" to email, "code" to code)
+        val token = accessToken()
+        val body = if (token == null) {
+            request(url, payload)
+        } else {
+            try {
+                request(url, payload, bearer = token)
+            } catch (e: LoginbaseException.Api) {
+                if (e.status != 401) throw e
+                when (val outcome = refresh()) {
+                    is RefreshOutcome.Success -> request(url, payload, bearer = outcome.tokens.accessToken)
+                    // 原会话已不可达，没有身份可续接
+                    is RefreshOutcome.SessionEnded, RefreshOutcome.NoSession -> request(url, payload)
+                    // 会话与验证码都还在：如实报错，让用户重试，别在这时悄悄另建新号
+                    is RefreshOutcome.Failed -> throw outcome.cause
+                }
+            }
+        }
+        return body.toSession().also { persist(it.tokens) }
+    }
+
+    // 串行化 signInAsGuest：连点两次不该建出两个账号
+    private val guestMutex = Mutex()
+
+    /**
+     * `POST /guest`（服务端 3.2.0 起、需服务端提供 `onGuest`）：**无凭证建立会话**，成功即落盘。
+     * 用于「没注册也要在服务端有账号」的场景，如未登录购买。之后登录照常走 [sendCode] + [verifyCode]。
+     *
+     * 库不区分游客：[authState] 照样是 [AuthState.SignedIn]，「这个账号有没有邮箱」由 App 从自己的档案端点取。
+     *
+     * 服务端不幂等（每次调用建一个新账号），所以**本地已有会话时拒绝执行**、抛 [IllegalStateException]：
+     * 覆盖掉已有会话等于丢掉那个账号。调用前先看 [authState]。
+     */
+    suspend fun signInAsGuest(): AuthSession = guestMutex.withLock {
+        check(tokenStore.load() == null) { "signInAsGuest() requires no existing session" }
+        request("$base/guest", emptyMap())
             .toSession()
             .also { persist(it.tokens) }
+    }
 
     /**
      * 拼登录授权入口，交给**外部浏览器**打开（不要用内嵌 WebView）。Android 直接用
