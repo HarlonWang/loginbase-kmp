@@ -193,13 +193,19 @@ class AuthClient(
      * 库不区分游客：[authState] 照样是 [AuthState.SignedIn]，「这个账号有没有邮箱」由 App 从自己的档案端点取。
      *
      * 服务端不幂等（每次调用建一个新账号），所以**本地已有会话时拒绝执行**、抛 [IllegalStateException]：
-     * 覆盖掉已有会话等于丢掉那个账号。调用前先看 [authState]。
+     * 覆盖掉已有会话等于丢掉那个账号。调用前先看 [authState]。请求在途时别处登录成功了也一样抛，
+     * 已有的会话保留、刚建的游客会话丢弃。这是调用时序的问题而不是认证失败，所以不属于 [LoginbaseException]。
      */
     suspend fun signInAsGuest(): AuthSession = guestMutex.withLock {
         check(tokenStore.load() == null) { "signInAsGuest() requires no existing session" }
-        request("$base/guest", emptyMap())
-            .toSession()
-            .also { persist(it.tokens) }
+        val session = request("$base/guest", emptyMap()).toSession()
+        // 请求在途时别处可能已经登录成功：落盘前在 storeMutex 里重读，游客会话绝不覆盖已有会话。
+        // 被丢弃的游客账号没有任何凭证指向它，也没有权益，由服务端自行清理
+        storeMutex.withLock {
+            check(tokenStore.load() == null) { "a session was established while signInAsGuest() was in flight" }
+            persist(session.tokens)
+        }
+        session
     }
 
     /**

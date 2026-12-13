@@ -104,7 +104,7 @@ auth.deleteAccount(code)
 **游客会话**（服务端 3.2.0 起、需服务端提供 `onGuest`）：不注册也在服务端建一个账号，用于未登录购买这类场景。之后登录照常 `sendCode` + `verifyCode`——本地有会话时 `verifyCode` 会自动带上它，由服务端决定是给这个账号补上邮箱，还是切到该邮箱已有的账号。库不区分游客，`authState` 照样是 `SignedIn`；账号有没有邮箱从你自己的档案接口取。
 
 ```kotlin
-if (auth.authState.value is AuthState.SignedOut) auth.signInAsGuest()   // 已有会话时会抛 IllegalStateException
+if (auth.authState.value is AuthState.SignedOut) auth.signInAsGuest()   // 已有会话时抛 IllegalStateException（调用时序问题，不属于 LoginbaseException）
 ```
 
 到这里，业务代码就只剩 `api.get("$BASE/api/feed").body()`。

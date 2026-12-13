@@ -9,6 +9,7 @@ import kotlinx.coroutines.awaitAll
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 
@@ -51,6 +52,19 @@ class GuestSessionTest {
         assertFailsWith<IllegalStateException> { client.signInAsGuest() }
         assertEquals(0, calls)
         assertEquals(TokenPair("a0", "r0"), store.load())
+    }
+
+    @Test
+    fun `signInAsGuest 在途时别处登录成功，游客会话不覆盖已有会话`() = authTest {
+        val store = InMemoryTokenStore()
+        val (client, _) = clientWith(store) {
+            // 模拟 /guest 往返期间另一条登录流程已经落盘
+            store.save(TokenPair("real-a", "real-r"))
+            respond(tokens, HttpStatusCode.OK, jsonHeaders())
+        }
+        client.restore()
+        assertFailsWith<IllegalStateException> { client.signInAsGuest() }
+        assertEquals(TokenPair("real-a", "real-r"), store.load())
     }
 
     @Test
@@ -131,6 +145,7 @@ class GuestSessionTest {
         }
         client.verifyCode("a@x.com", "123456")
         assertEquals(listOf<String?>("Bearer stale", "Bearer fresh"), verifies.map { it.first })
+        assertTrue("a@x.com" in verifies[0].second && "123456" in verifies[0].second, verifies[0].second)
         assertEquals(verifies[0].second, verifies[1].second)
         assertEquals(TokenPair("a1", "r1"), store.load())
     }
@@ -139,13 +154,14 @@ class GuestSessionTest {
     fun `verifyCode 的 Bearer 401 且会话已终结时不带 Bearer 重试，退化为普通登录`() = authTest {
         val store = InMemoryTokenStore(TokenPair("stale", "dead"))
         val bearers = mutableListOf<String?>()
+        var refreshCalls = 0
         val (client, _) = clientWith(store) { request ->
             when (request.url.encodedPath) {
                 "/auth/refresh" -> respond(
                     """{"error":"invalid_refresh_token","reason":"session_not_found"}""",
                     HttpStatusCode.Unauthorized,
                     jsonHeaders(),
-                )
+                ).also { refreshCalls++ }
                 else -> {
                     val bearer = request.headers[HttpHeaders.Authorization]
                     bearers += bearer
@@ -156,6 +172,8 @@ class GuestSessionTest {
         }
         client.restore()
         client.verifyCode("a@x.com", "123456")
+        // 不带 Bearer 重试必须是刷新判了会话终结之后的事，不能一见 401 就丢掉绑定
+        assertEquals(1, refreshCalls)
         assertEquals(listOf<String?>("Bearer stale", null), bearers)
         assertEquals(TokenPair("a1", "r1"), store.load())
         assertEquals(AuthState.SignedIn, client.authState.value)
@@ -165,16 +183,20 @@ class GuestSessionTest {
     fun `verifyCode 的 Bearer 401 而刷新打不通时如实抛出，会话保留、不另建新号`() = authTest {
         val store = InMemoryTokenStore(TokenPair("stale", "g-r"))
         val bearers = mutableListOf<String?>()
+        var refreshCalls = 0
         val (client, _) = clientWith(store) { request ->
             when (request.url.encodedPath) {
-                "/auth/refresh" -> respond("oops", HttpStatusCode.BadGateway)
+                "/auth/refresh" -> respond("oops", HttpStatusCode.BadGateway).also { refreshCalls++ }
                 else -> {
                     bearers += request.headers[HttpHeaders.Authorization]
                     respond("""{"error":"Invalid token"}""", HttpStatusCode.Unauthorized, jsonHeaders())
                 }
             }
         }
-        assertFailsWith<LoginbaseException> { client.verifyCode("a@x.com", "123456") }
+        val failure = assertFailsWith<LoginbaseException> { client.verifyCode("a@x.com", "123456") }
+        // 抛出的得是刷新那次的失败，不是把第一次验码的 401 原样丢给调用方
+        assertTrue(refreshCalls >= 1, "应当先尝试刷新")
+        assertTrue(failure !is LoginbaseException.Api || failure.status != 401, "不应原样抛出验码的 401：$failure")
         assertEquals(listOf<String?>("Bearer stale"), bearers)
         assertEquals(TokenPair("stale", "g-r"), store.load())
     }

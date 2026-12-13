@@ -105,7 +105,7 @@ auth.deleteAccount(code)
 **Guest sessions** (server 3.2.0+, with `onGuest` provided): get an account on the server without registering — for buying before signing up, say. Signing in later is the usual `sendCode` + `verifyCode`: when a session already exists, `verifyCode` sends it along, and the server decides whether to attach the email to this account or switch to the account that already owns it. The library doesn't distinguish guests — `authState` is `SignedIn` either way; whether the account has an email comes from your own profile endpoint.
 
 ```kotlin
-if (auth.authState.value is AuthState.SignedOut) auth.signInAsGuest()   // throws IllegalStateException if a session exists
+if (auth.authState.value is AuthState.SignedOut) auth.signInAsGuest()   // throws IllegalStateException if a session exists (a call-order error, not a LoginbaseException)
 ```
 
 From here, business code is just `api.get("$BASE/api/feed").body()`.
