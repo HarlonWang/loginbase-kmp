@@ -102,6 +102,12 @@ auth.sendAccountDeletionCode()
 auth.deleteAccount(code)
 ```
 
+**Guest sessions** (server 3.2.0+, with `onGuest` provided): get an account on the server without registering — for buying before signing up, say. Signing in later is the usual `sendCode` + `verifyCode`: when a session already exists, `verifyCode` sends it along, and the server decides whether to attach the email to this account or switch to the account that already owns it. The library doesn't distinguish guests — `authState` is `SignedIn` either way; whether the account has an email comes from your own profile endpoint.
+
+```kotlin
+if (auth.authState.value is AuthState.SignedOut) auth.signInAsGuest()   // throws IllegalStateException if a session exists (a call-order error, not a LoginbaseException)
+```
+
 From here, business code is just `api.get("$BASE/api/feed").body()`.
 
 ## What you don't have to write
@@ -149,7 +155,7 @@ auth.signIn(OAuthProvider.GitHub, redirect = "cn.example:/loginbase/callback")
 
 ## Protocol compatibility
 
-This library declares the protocol version it implements as `PROTOCOL_VERSION`, currently **3.1.0**. Server minor releases are backward compatible on the wire, so a newer server works with an older client — upgrade when you want a capability a later minor added, not because the numbers differ. The two repositories keep independent version lines.
+This library declares the protocol version it implements as `PROTOCOL_VERSION`, currently **3.2.0**. Server minor releases are backward compatible on the wire, so a newer server works with an older client — upgrade when you want a capability a later minor added, not because the numbers differ. The two repositories keep independent version lines.
 
 ## License
 

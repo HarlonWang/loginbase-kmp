@@ -101,6 +101,12 @@ auth.sendAccountDeletionCode()
 auth.deleteAccount(code)
 ```
 
+**游客会话**（服务端 3.2.0 起、需服务端提供 `onGuest`）：不注册也在服务端建一个账号，用于未登录购买这类场景。之后登录照常 `sendCode` + `verifyCode`——本地有会话时 `verifyCode` 会自动带上它，由服务端决定是给这个账号补上邮箱，还是切到该邮箱已有的账号。库不区分游客，`authState` 照样是 `SignedIn`；账号有没有邮箱从你自己的档案接口取。
+
+```kotlin
+if (auth.authState.value is AuthState.SignedOut) auth.signInAsGuest()   // 已有会话时抛 IllegalStateException（调用时序问题，不属于 LoginbaseException）
+```
+
 到这里，业务代码就只剩 `api.get("$BASE/api/feed").body()`。
 
 ## 你不用写的东西
@@ -148,7 +154,7 @@ auth.signIn(OAuthProvider.GitHub, redirect = "cn.example:/loginbase/callback")
 
 ## 协议兼容
 
-本库用 `PROTOCOL_VERSION` 声明自己实现的协议版本，当前是 **3.1.0**。服务端的 minor 版本在 wire 上向后兼容，所以新服务端配老客户端能用——该升级的理由是你想要某个后续 minor 加的能力，而不是版本号对不上。两仓各自独立版本线。
+本库用 `PROTOCOL_VERSION` 声明自己实现的协议版本，当前是 **3.2.0**。服务端的 minor 版本在 wire 上向后兼容，所以新服务端配老客户端能用——该升级的理由是你想要某个后续 minor 加的能力，而不是版本号对不上。两仓各自独立版本线。
 
 ## License
 
